@@ -36,6 +36,15 @@ const HOP_BY_HOP_HEADERS = new Set([
   "set-cookie",
   "set-cookie2"
 ]);
+const STRIPPED_UPSTREAM_HEADERS = new Set([
+  ...HOP_BY_HOP_HEADERS,
+  "x-frame-options",
+  "content-security-policy",
+  "content-security-policy-report-only",
+  "cross-origin-opener-policy",
+  "cross-origin-embedder-policy",
+  "cross-origin-resource-policy"
+]);
 
 const ALLOWED_HOSTS = new Set([
   "youtube.com",
@@ -159,7 +168,7 @@ function setUpstreamHeaders(response, res) {
     .split(",")
     .map((name) => name.trim().toLowerCase())
     .filter(Boolean);
-  const blocked = new Set([...HOP_BY_HOP_HEADERS, ...connectionHeaders]);
+  const blocked = new Set([...STRIPPED_UPSTREAM_HEADERS, ...connectionHeaders]);
 
   for (const [name, value] of response.headers) {
     if (!blocked.has(name.toLowerCase())) res.setHeader(name, value);
@@ -292,7 +301,11 @@ function makeProxyHandler(fetchImpl) {
     if (contentType.toLowerCase().includes("text/html")) {
       try {
         const html = await readHtmlLimited(upstream.body);
-        res.type("html").send(rewriteHtml(html, destination));
+        const rewrittenHtml = rewriteHtml(html, destination);
+        res.setHeader("content-type", "text/html; charset=utf-8");
+        res.removeHeader("content-encoding");
+        res.removeHeader("content-length");
+        res.end(rewrittenHtml);
       } catch (error) {
         if (error.message.includes("larger than the 10 MB limit")) {
           return errorPage(res, error.message, 502);

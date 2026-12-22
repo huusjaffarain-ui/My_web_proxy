@@ -214,7 +214,7 @@
             <button class="site-card" data-url="https://www.tiktok.com/" type="button"><span class="site-icon tiktok" aria-hidden="true">♪</span><span class="site-copy"><span class="site-name">TikTok</span><span class="site-description">Discover videos</span></span></button>
             <button class="site-card" data-url="https://x.com/" type="button"><span class="site-icon x-twitter" aria-hidden="true">𝕏</span><span class="site-copy"><span class="site-name">X</span><span class="site-description">What’s happening</span></span></button>
           </div>
-          <div class="notice"><strong>Compatibility note:</strong> This is a limited proxy for public pages, not an unrestricted or anonymous browser. Sign-in, video playback, some page features, and anti-bot checks may not work.</div>
+          <div class="notice"><strong>Compatibility note:</strong> This is a limited proxy for public pages, not an unrestricted or anonymous browser. YouTube, Instagram, TikTok, and other JavaScript-heavy sites may show a blank page or block proxy access. Sign-in, video playback, and anti-bot checks may not work.</div>
         </section>
 
         <section class="viewer" id="viewer" aria-label="Website view">
@@ -306,7 +306,7 @@
         });
         page.addEventListener("load", () => {
           loading.classList.add("hidden");
-          status.textContent = "Page loaded";
+          status.textContent = "Page loaded. If blank, the site may need unsupported JavaScript or block proxy access.";
         });
         window.addEventListener("message", (event) => {
           if (event.source === page.contentWindow && event.data?.type === "proxy-error") {

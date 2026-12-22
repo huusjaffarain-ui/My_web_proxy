@@ -54,6 +54,8 @@ test("serves the homepage and health endpoint", async (t) => {
   for (const site of ["YouTube", "Google Search", "Reddit", "Instagram", "TikTok", "X"]) {
     assert.ok(html.includes(site), `${site} shortcut should be present`);
   }
+  assert.match(html, /may show a blank page or block proxy access/);
+  assert.match(html, /site may need unsupported JavaScript or block proxy access/);
 });
 
 test("rejects unlisted destinations without making an upstream request", async (t) => {
@@ -115,7 +117,14 @@ test("proxies allowed HTML while rewriting links and dropping credentials and co
         headers: {
           "content-type": "text/html; charset=utf-8",
           "set-cookie": "session=secret; HttpOnly",
-          "content-security-policy": "default-src 'self'"
+          "content-security-policy": "default-src 'self'",
+          "content-security-policy-report-only": "default-src 'none'",
+          "x-frame-options": "DENY",
+          "cross-origin-opener-policy": "same-origin",
+          "cross-origin-embedder-policy": "require-corp",
+          "cross-origin-resource-policy": "same-origin",
+          "content-encoding": "gzip",
+          "content-length": "999"
         }
       }
     );
@@ -132,7 +141,18 @@ test("proxies allowed HTML while rewriting links and dropping credentials and co
   assert.equal(upstreamRequest.options.headers.has("authorization"), false);
   assert.equal(upstreamRequest.options.headers.has("cookie"), false);
   assert.equal(response.headers.has("set-cookie"), false);
-  assert.equal(response.headers.get("content-security-policy"), "default-src 'self'");
+  for (const name of [
+    "x-frame-options",
+    "content-security-policy",
+    "content-security-policy-report-only",
+    "cross-origin-opener-policy",
+    "cross-origin-embedder-policy",
+    "cross-origin-resource-policy",
+    "content-encoding",
+    "content-length"
+  ]) {
+    assert.equal(response.headers.has(name), false, `${name} should be stripped`);
+  }
   assert.match(html, /href="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fwatch"/);
   assert.match(html, /src="\/proxy\?url=https%3A%2F%2Fpbs\.twimg\.com%2Fphoto\.jpg"/);
 });
