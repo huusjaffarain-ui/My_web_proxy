@@ -1,0 +1,358 @@
+import { isIP } from "node:net";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import express from "express";
+import { render } from "dom-serializer";
+import { parseDocument } from "htmlparser2";
+
+const PUBLIC_DIR = fileURLToPath(new URL("./public/", import.meta.url));
+const MAX_POST_BYTES = 1024 * 1024;
+const MAX_HTML_BYTES = 10 * 1024 * 1024;
+const RATE_LIMIT = 60;
+const RATE_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_CLIENTS = 5_000;
+const REQUEST_TIMEOUT_MS = 20_000;
+const SAFE_POST_TYPES = new Set([
+  "application/json",
+  "application/x-www-form-urlencoded",
+  "multipart/form-data",
+  "text/plain"
+]);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const HOP_BY_HOP_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "content-length",
+  "content-encoding",
+  "set-cookie",
+  "set-cookie2"
+]);
+
+const ALLOWED_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "youtube-nocookie.com",
+  "www.youtube-nocookie.com",
+  "google.com",
+  "www.google.com",
+  "reddit.com",
+  "www.reddit.com",
+  "redditstatic.com",
+  "www.redditstatic.com",
+  "redditmedia.com",
+  "styles.redditmedia.com",
+  "instagram.com",
+  "www.instagram.com",
+  "tiktok.com",
+  "www.tiktok.com",
+  "x.com",
+  "www.x.com",
+  "twitter.com",
+  "www.twitter.com",
+  "pbs.twimg.com",
+  "abs.twimg.com"
+]);
+
+export function validateDestination(value) {
+  let destination;
+  try {
+    destination = new URL(value);
+  } catch {
+    return { error: "Enter a valid website address." };
+  }
+
+  const hostname = destination.hostname.toLowerCase();
+  if (
+    destination.protocol !== "https:" ||
+    destination.username ||
+    destination.password ||
+    (destination.port && destination.port !== "443") ||
+    isIP(hostname.replace(/^\[|\]$/g, "")) !== 0 ||
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local") ||
+    !ALLOWED_HOSTS.has(hostname)
+  ) {
+    return { error: "This address is not on the supported public-site allowlist." };
+  }
+
+  return { destination };
+}
+
+function proxyUrl(destination) {
+  return `/proxy?url=${encodeURIComponent(destination.href)}`;
+}
+
+function rewriteResource(value, base) {
+  if (!value || value.startsWith("#") || /^(data|javascript|mailto|tel):/i.test(value)) {
+    return value;
+  }
+
+  let destination;
+  try {
+    destination = new URL(value, base);
+  } catch {
+    return value;
+  }
+
+  if (!validateDestination(destination.href).destination) return value;
+  return proxyUrl(destination);
+}
+
+function rewriteHtml(html, base) {
+  const document = parseDocument(html, { decodeEntities: false });
+  const visit = (node) => {
+    if (node.attribs) {
+      for (const attribute of ["href", "src", "action", "poster"]) {
+        const value = node.attribs[attribute];
+        if (value) node.attribs[attribute] = rewriteResource(value, base);
+      }
+    }
+    for (const child of node.children || []) visit(child);
+  };
+  for (const node of document.children) {
+    visit(node);
+  }
+  return render(document, { decodeEntities: false });
+}
+
+async function readHtmlLimited(body) {
+  const reader = body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_HTML_BYTES) {
+        await reader.cancel();
+        throw new Error("The supported website returned an HTML page larger than the 10 MB limit.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function setUpstreamHeaders(response, res) {
+  const connectionHeaders = (response.headers.get("connection") || "")
+    .split(",")
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean);
+  const blocked = new Set([...HOP_BY_HOP_HEADERS, ...connectionHeaders]);
+
+  for (const [name, value] of response.headers) {
+    if (!blocked.has(name.toLowerCase())) res.setHeader(name, value);
+  }
+  res.setHeader("cache-control", "no-store");
+}
+
+function errorPage(res, message, status) {
+  const escapedMessage = message.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[character]);
+  const messageJson = JSON.stringify(message).replace(/</g, "\\u003c");
+  res
+    .status(status)
+    .set({
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    })
+    .send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Proxy notice</title><body style="margin:0;padding:2rem;background:#101326;color:#f3f4ff;font:16px/1.6 system-ui,sans-serif"><main style="max-width:38rem;margin:10vh auto"><h1 style="color:#a99bff">We couldn’t open that page</h1><p>${escapedMessage}</p><p>Try a supported public website, or return to the home screen.</p></main><script>window.parent.postMessage({type:"proxy-error",message:${messageJson}},"*")</script></body></html>`);
+}
+
+function createRateLimiter() {
+  const clients = new Map();
+  return (ip, now = Date.now()) => {
+    if (!ip) return false;
+    const current = clients.get(ip);
+    if (!current || now - current.startedAt >= RATE_WINDOW_MS) {
+      if (!current && clients.size >= RATE_LIMIT_MAX_CLIENTS) {
+        const oldestIp = clients.keys().next().value;
+        if (oldestIp) clients.delete(oldestIp);
+      }
+      clients.set(ip, { startedAt: now, count: 1 });
+      return false;
+    }
+
+    current.count += 1;
+    return current.count > RATE_LIMIT;
+  };
+}
+
+function makeProxyHandler(fetchImpl) {
+  const isRateLimited = createRateLimiter();
+  return async (req, res) => {
+    if (req.path !== "/") {
+      return errorPage(res, "Use the address bar to open a supported website.", 404);
+    }
+    if (!["GET", "HEAD", "POST"].includes(req.method)) {
+      res.setHeader("allow", "GET, HEAD, POST");
+      return errorPage(res, "This proxy only supports GET, HEAD, and limited POST requests.", 405);
+    }
+    if (isRateLimited(req.ip)) {
+      return errorPage(res, "Too many requests. Please wait a minute and try again.", 429);
+    }
+
+    const requestUrl = new URL(req.originalUrl, "http://localhost");
+    const targetValue = requestUrl.searchParams.get("url") || "";
+    if (targetValue.length > 8_192) {
+      return errorPage(res, "That website address is too long.", 400);
+    }
+    const checked = validateDestination(targetValue);
+    if (!checked.destination) return errorPage(res, checked.error, 400);
+    const destination = checked.destination;
+
+    const headers = new Headers();
+    for (const name of ["accept", "accept-language", "content-type"]) {
+      const value = req.get(name);
+      if (value) headers.set(name, value);
+    }
+
+    let body;
+    if (req.method === "POST") {
+      const contentType = (req.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!SAFE_POST_TYPES.has(contentType)) {
+        return errorPage(res, "That form or request type isn’t supported by this proxy.", 415);
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length > MAX_POST_BYTES) {
+        return errorPage(res, "The submitted data is larger than the 1 MB limit.", 413);
+      }
+      body = req.body;
+    }
+
+    let upstream;
+    try {
+      upstream = await fetchImpl(destination, {
+        method: req.method,
+        headers,
+        body,
+        redirect: "manual",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+    } catch {
+      return errorPage(res, "The supported website could not be reached. Please try again later.", 502);
+    }
+
+    setUpstreamHeaders(upstream, res);
+    if (REDIRECT_STATUSES.has(upstream.status)) {
+      const location = upstream.headers.get("location");
+      if (!location) {
+        res.status(upstream.status).end();
+        return;
+      }
+
+      let redirectUrl;
+      try {
+        redirectUrl = new URL(location, destination);
+      } catch {
+        return errorPage(res, "The website returned an invalid redirect.", 502);
+      }
+      const redirectCheck = validateDestination(redirectUrl.href);
+      if (!redirectCheck.destination) {
+        return errorPage(res, "The website redirected to a destination that this proxy does not support.", 502);
+      }
+      res.setHeader("location", proxyUrl(redirectCheck.destination));
+      res.status(upstream.status).end();
+      return;
+    }
+
+    res.status(upstream.status);
+    if (req.method === "HEAD" || !upstream.body) {
+      res.end();
+      return;
+    }
+
+    const contentType = upstream.headers.get("content-type") || "";
+    if (contentType.toLowerCase().includes("text/html")) {
+      try {
+        const html = await readHtmlLimited(upstream.body);
+        res.type("html").send(rewriteHtml(html, destination));
+      } catch (error) {
+        if (error.message.includes("larger than the 10 MB limit")) {
+          return errorPage(res, error.message, 502);
+        }
+        return errorPage(res, "The supported website returned a page that could not be processed.", 502);
+      }
+      return;
+    }
+
+    try {
+      await pipeline(Readable.fromWeb(upstream.body), res);
+    } catch {
+      if (!res.destroyed) res.destroy();
+    }
+  };
+}
+
+export function createApp({ fetchImpl = globalThis.fetch } = {}) {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+  app.use(express.raw({
+    type: [...SAFE_POST_TYPES],
+    limit: MAX_POST_BYTES
+  }));
+  app.get("/health", (_req, res) => {
+    res.status(200).json({ status: "ok" });
+  });
+  app.use("/proxy", makeProxyHandler(fetchImpl));
+  app.use(express.static(PUBLIC_DIR, {
+    dotfiles: "deny",
+    fallthrough: true,
+    index: "index.html",
+    maxAge: "1h"
+  }));
+  app.use((_req, res) => {
+    res.status(404).type("text/plain").send("Not found");
+  });
+  app.use((error, _req, res, _next) => {
+    if (res.headersSent) {
+      res.destroy(error);
+      return;
+    }
+    if (error.type === "entity.too.large") {
+      return errorPage(res, "The submitted data is larger than the 1 MB limit.", 413);
+    }
+    if (error.type === "encoding.unsupported" || error.type === "entity.parse.failed") {
+      return errorPage(res, "The submitted data could not be read.", 400);
+    }
+    return errorPage(res, "The request could not be processed. Please try again.", 500);
+  });
+  return app;
+}
+
+const isMainModule = process.argv[1]
+  && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
+
+if (isMainModule) {
+  const port = process.env.PORT || 10000;
+  const app = createApp();
+  app.listen(port, "0.0.0.0", () => {
+    process.stdout.write(`My Web Proxy listening on 0.0.0.0:${port}\n`);
+  });
+}

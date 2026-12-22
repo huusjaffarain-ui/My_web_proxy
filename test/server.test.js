@@ -1,0 +1,145 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createApp, validateDestination } from "../server.js";
+
+async function startServer(fetchImpl = globalThis.fetch) {
+  const server = createApp({ fetchImpl }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  return {
+    origin: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    })
+  };
+}
+
+test("allows HTTPS URLs only for explicitly configured hostnames", () => {
+  const allowed = validateDestination("https://www.youtube.com/watch?v=abc");
+  assert.equal(allowed.destination.hostname, "www.youtube.com");
+
+  for (const address of [
+    "https://example.com/",
+    "https://www.youtube.com.example.com/",
+    "https://youtube.com@127.0.0.1/",
+    "https://localhost/",
+    "https://192.168.1.1/",
+    "http://www.reddit.com/",
+    "https://user:pass@www.google.com/",
+    "https://www.google.com:8443/"
+  ]) {
+    assert.ok(validateDestination(address).error, `${address} should be rejected`);
+  }
+});
+
+test("serves the homepage and health endpoint", async (t) => {
+  const server = await startServer();
+  t.after(() => server.close());
+
+  const health = await fetch(`${server.origin}/health`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: "ok" });
+
+  const homepage = await fetch(server.origin);
+  const html = await homepage.text();
+  assert.equal(homepage.status, 200);
+  for (const site of ["YouTube", "Google Search", "Reddit", "Instagram", "TikTok", "X"]) {
+    assert.ok(html.includes(site), `${site} shortcut should be present`);
+  }
+});
+
+test("rejects unlisted destinations without making an upstream request", async (t) => {
+  let upstreamCalls = 0;
+  const server = await startServer(async () => {
+    upstreamCalls += 1;
+    return new Response("unexpected");
+  });
+  t.after(() => server.close());
+
+  const response = await fetch(
+    `${server.origin}/proxy?url=${encodeURIComponent("https://example.com/")}`
+  );
+  assert.equal(response.status, 400);
+  assert.match(await response.text(), /not on the supported public-site allowlist/);
+  assert.equal(upstreamCalls, 0);
+});
+
+test("rejects oversized POST bodies before making an upstream request", async (t) => {
+  let upstreamCalls = 0;
+  const server = await startServer(async () => {
+    upstreamCalls += 1;
+    return new Response("unexpected");
+  });
+  t.after(() => server.close());
+
+  const response = await fetch(
+    `${server.origin}/proxy?url=${encodeURIComponent("https://www.google.com/")}`,
+    {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "x".repeat(1024 * 1024 + 1)
+    }
+  );
+  assert.equal(response.status, 413);
+  assert.equal(upstreamCalls, 0);
+});
+
+test("returns a gateway error when a supported website is unavailable", async (t) => {
+  const server = await startServer(async () => {
+    throw new Error("upstream unavailable");
+  });
+  t.after(() => server.close());
+
+  const response = await fetch(
+    `${server.origin}/proxy?url=${encodeURIComponent("https://www.google.com/")}`
+  );
+  assert.equal(response.status, 502);
+  assert.match(await response.text(), /could not be reached/);
+});
+
+test("proxies allowed HTML while rewriting links and dropping credentials and cookies", async (t) => {
+  let upstreamRequest;
+  const server = await startServer(async (url, options) => {
+    upstreamRequest = { url: String(url), options };
+    return new Response(
+      '<!doctype html><html><body><a href="/watch">Watch</a><img src="https://pbs.twimg.com/photo.jpg"></body></html>',
+      {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "set-cookie": "session=secret; HttpOnly",
+          "content-security-policy": "default-src 'self'"
+        }
+      }
+    );
+  });
+  t.after(() => server.close());
+
+  const response = await fetch(
+    `${server.origin}/proxy?url=${encodeURIComponent("https://www.youtube.com/")}`,
+    { headers: { authorization: "Bearer secret", cookie: "session=private" } }
+  );
+  const html = await response.text();
+  assert.equal(response.status, 200);
+  assert.equal(upstreamRequest.url, "https://www.youtube.com/");
+  assert.equal(upstreamRequest.options.headers.has("authorization"), false);
+  assert.equal(upstreamRequest.options.headers.has("cookie"), false);
+  assert.equal(response.headers.has("set-cookie"), false);
+  assert.equal(response.headers.get("content-security-policy"), "default-src 'self'");
+  assert.match(html, /href="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fwatch"/);
+  assert.match(html, /src="\/proxy\?url=https%3A%2F%2Fpbs\.twimg\.com%2Fphoto\.jpg"/);
+});
+
+test("rejects redirects outside the allowlist", async (t) => {
+  const server = await startServer(async () => new Response(null, {
+    status: 302,
+    headers: { location: "https://example.com/" }
+  }));
+  t.after(() => server.close());
+
+  const response = await fetch(
+    `${server.origin}/proxy?url=${encodeURIComponent("https://www.google.com/")}`
+  );
+  assert.equal(response.status, 502);
+  assert.match(await response.text(), /redirected to a destination that this proxy does not support/);
+});
