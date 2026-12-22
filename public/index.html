@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#101326">
+    <meta name="description" content="A simple browser-style portal for selected public websites.">
+    <title>My Web Proxy</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #101326;
+        color: #f4f4fb;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+        --muted: #a4a6bd;
+        --line: rgba(195, 190, 255, .13);
+        --panel: rgba(25, 28, 51, .84);
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        min-width: 320px;
+        min-height: 100vh;
+        margin: 0;
+        background:
+          radial-gradient(ellipse at 12% 0%, rgba(80, 84, 210, .24), transparent 38rem),
+          radial-gradient(ellipse at 92% 18%, rgba(131, 76, 222, .16), transparent 30rem),
+          #101326;
+      }
+
+      button, input { font: inherit; }
+      button { color: inherit; }
+      .shell { max-width: 1440px; margin: auto; padding: 22px 34px 32px; }
+      .topbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 25px; }
+      .brand { display: flex; align-items: center; gap: 12px; min-width: max-content; }
+      .brand-mark {
+        display: grid; width: 42px; height: 42px; place-items: center;
+        border: 1px solid rgba(255,255,255,.14); border-radius: 14px;
+        background: linear-gradient(140deg, #6e7aff, #9e62e9);
+        box-shadow: 0 8px 26px rgba(111, 101, 238, .28);
+      }
+      .brand-mark svg { width: 22px; }
+      .brand-name { font-size: 15px; font-weight: 720; letter-spacing: -.025em; }
+      .brand-caption { margin-top: 3px; color: var(--muted); font-size: 11px; }
+      .top-note { display: flex; align-items: center; gap: 8px; color: #c4c6d9; font-size: 12px; }
+      .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #56d6a0; box-shadow: 0 0 12px #56d6a0; }
+
+      .browser {
+        overflow: hidden; border: 1px solid rgba(200, 197, 255, .16); border-radius: 20px;
+        background: rgba(18, 21, 40, .9); box-shadow: 0 24px 80px rgba(0,0,0,.33);
+      }
+      .toolbar { padding: 15px 17px 13px; border-bottom: 1px solid var(--line); background: rgba(26, 29, 52, .78); }
+      .toolbar-row { display: flex; align-items: center; gap: 9px; }
+      .nav-controls { display: flex; gap: 5px; }
+      .icon-button, .go-button {
+        display: inline-grid; flex: 0 0 auto; place-items: center; border: 1px solid transparent;
+        border-radius: 11px; background: transparent; color: #c7c8da; cursor: pointer;
+        transition: background .18s ease, transform .18s ease, border-color .18s ease;
+      }
+      .icon-button { width: 38px; height: 38px; }
+      .icon-button:hover:not(:disabled) { background: rgba(255,255,255,.08); border-color: var(--line); }
+      .icon-button:active:not(:disabled), .go-button:active { transform: scale(.96); }
+      .icon-button:disabled { opacity: .35; cursor: default; }
+      .icon-button svg { width: 17px; height: 17px; }
+      .address-wrap {
+        display: flex; flex: 1; align-items: center; min-width: 0; height: 42px; padding: 0 12px;
+        border: 1px solid rgba(190, 190, 230, .15); border-radius: 13px;
+        background: rgba(8, 10, 23, .62); transition: border-color .18s, box-shadow .18s;
+      }
+      .address-wrap:focus-within { border-color: rgba(141, 130, 255, .8); box-shadow: 0 0 0 3px rgba(124, 112, 249, .13); }
+      .lock-icon { flex: 0 0 auto; width: 15px; height: 15px; margin-right: 10px; color: #72d6aa; }
+      #address { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: #f4f4fb; font-size: 14px; }
+      #address::placeholder { color: #777b97; }
+      .go-button {
+        display: flex; height: 42px; padding: 0 17px; gap: 8px; align-items: center;
+        background: linear-gradient(120deg, #6777f3, #875ee1); font-size: 13px; font-weight: 650;
+        box-shadow: 0 6px 19px rgba(113, 100, 235, .2);
+      }
+      .go-button:hover { filter: brightness(1.09); }
+      .go-button svg { width: 15px; height: 15px; }
+      .toolbar-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 2px 0; color: #8589a5; font-size: 11px; }
+      .secure-label { display: flex; align-items: center; gap: 5px; color: #91dabb; }
+      .secure-label svg { width: 12px; }
+
+      .home { min-height: 510px; padding: 54px 7vw 62px; }
+      .hero { max-width: 680px; margin: 0 auto 39px; text-align: center; }
+      .eyebrow { color: #aaa1ff; font-size: 11px; font-weight: 750; letter-spacing: .16em; text-transform: uppercase; }
+      h1 { margin: 13px 0 10px; font-size: clamp(29px, 4vw, 42px); letter-spacing: -.05em; line-height: 1.1; }
+      .hero p { max-width: 560px; margin: auto; color: var(--muted); font-size: 14px; line-height: 1.7; }
+      .section-label { display: flex; align-items: center; gap: 12px; max-width: 900px; margin: 0 auto 16px; color: #c5c6d8; font-size: 12px; font-weight: 650; }
+      .section-label::after { height: 1px; flex: 1; background: var(--line); content: ""; }
+      .sites { display: grid; max-width: 900px; margin: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+      .site-card {
+        display: flex; min-height: 94px; align-items: center; gap: 14px; padding: 17px;
+        border: 1px solid var(--line); border-radius: 15px; background: var(--panel); text-align: left;
+        cursor: pointer; transition: transform .2s ease, border-color .2s ease, background .2s ease;
+      }
+      .site-card:hover { transform: translateY(-3px); border-color: rgba(156, 142, 255, .42); background: rgba(37, 39, 68, .94); }
+      .site-icon { display: grid; width: 43px; height: 43px; flex: 0 0 auto; place-items: center; border-radius: 13px; color: white; font-size: 18px; font-weight: 750; }
+      .site-copy { min-width: 0; }
+      .site-name { font-size: 14px; font-weight: 670; }
+      .site-description { margin-top: 4px; color: #999cb5; font-size: 11px; }
+      .youtube { background: linear-gradient(145deg, #ff625e, #d62147); }
+      .google { background: linear-gradient(145deg, #4787f4, #7148d8); }
+      .reddit { background: linear-gradient(145deg, #ff9558, #e95431); }
+      .instagram { background: linear-gradient(145deg, #a54beb, #f05189 58%, #ffad5c); }
+      .tiktok { background: linear-gradient(145deg, #343a50, #141722); text-shadow: 2px 1px #ff486c, -2px -1px #2ce3e0; }
+      .x-twitter { background: linear-gradient(145deg, #414654, #171922); }
+      .notice { max-width: 900px; margin: 28px auto 0; padding: 13px 15px; border: 1px solid rgba(151, 139, 255, .14); border-radius: 12px; background: rgba(104, 93, 196, .07); color: #aaaec6; font-size: 11px; line-height: 1.6; }
+      .notice strong { color: #d7d0ff; font-weight: 650; }
+
+      .viewer { display: none; position: relative; min-height: 550px; height: min(74vh, 850px); background: #fff; }
+      .viewer.active { display: block; }
+      #page { width: 100%; height: 100%; min-height: 550px; border: 0; background: #fff; }
+      .loading { position: absolute; z-index: 2; top: 0; left: 0; width: 100%; height: 3px; overflow: hidden; background: rgba(103,119,243,.14); }
+      .loading::after { position: absolute; width: 35%; height: 100%; background: linear-gradient(90deg, #6976f0, #a16bee); content: ""; animation: load 1.1s ease-in-out infinite; }
+      .loading.hidden { display: none; }
+      @keyframes load { from { transform: translateX(-110%); } to { transform: translateX(310%); } }
+      .footer { display: flex; justify-content: space-between; gap: 16px; padding: 13px 18px; border-top: 1px solid var(--line); color: #8488a4; font-size: 10px; }
+      .footer a { color: #aaa1ff; text-decoration: none; }
+      .footer a:hover { text-decoration: underline; }
+      :focus-visible { outline: 2px solid #a99bff; outline-offset: 3px; }
+
+      @media (max-width: 700px) {
+        .shell { padding: 14px 12px 20px; }
+        .topbar { margin-bottom: 15px; }
+        .top-note { font-size: 10px; }
+        .toolbar { padding: 10px; }
+        .toolbar-row { gap: 6px; }
+        .nav-controls { gap: 1px; }
+        .icon-button { width: 34px; height: 38px; }
+        .address-wrap { height: 40px; padding: 0 9px; }
+        #address { font-size: 12px; }
+        .go-button { width: 40px; height: 40px; justify-content: center; padding: 0; }
+        .go-button span { display: none; }
+        .toolbar-foot { font-size: 10px; }
+        .home { min-height: 500px; padding: 43px 16px 38px; }
+        .hero { margin-bottom: 30px; }
+        .hero p { font-size: 13px; }
+        .sites { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+        .site-card { min-height: 82px; gap: 10px; padding: 12px 10px; }
+        .site-icon { width: 38px; height: 38px; border-radius: 11px; font-size: 16px; }
+        .site-name { font-size: 12px; }
+        .site-description { font-size: 10px; }
+        .notice { margin-top: 20px; }
+        .viewer { min-height: 60vh; height: 70vh; }
+        #page { min-height: 60vh; }
+      }
+
+      @media (max-width: 380px) {
+        .brand-caption { display: none; }
+        .top-note { max-width: 130px; }
+        .nav-controls .icon-button { width: 31px; }
+        .lock-icon { margin-right: 6px; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M4 7.5h16M6.5 4v3.5M17.5 4v3.5M6 11h12v8H6z" stroke="white" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 14.5h.01M12 14.5h.01M15 14.5h.01" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>
+          </div>
+          <div><div class="brand-name">My Web Proxy</div><div class="brand-caption">A simpler way to browse</div></div>
+        </div>
+        <div class="top-note"><span class="status-dot" aria-hidden="true"></span> Only selected public websites</div>
+      </header>
+
+      <section class="browser" aria-label="Browser">
+        <div class="toolbar">
+          <div class="toolbar-row">
+            <div class="nav-controls" aria-label="Page navigation">
+              <button class="icon-button" id="back" type="button" aria-label="Back" title="Back" disabled>
+                <svg viewBox="0 0 24 24" fill="none"><path d="m14.5 5-7 7 7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="icon-button" id="forward" type="button" aria-label="Forward" title="Forward" disabled>
+                <svg viewBox="0 0 24 24" fill="none"><path d="m9.5 5 7 7-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="icon-button" id="refresh" type="button" aria-label="Refresh" title="Refresh">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M20 7v5h-5M4.7 9a7.5 7.5 0 0 1 12.7-2L20 12M4 17v-5h5m10.3 3a7.5 7.5 0 0 1-12.7 2L4 12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+            <form id="address-form" class="address-wrap" role="search">
+              <svg class="lock-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 1 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              <input id="address" type="text" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" aria-label="Website address" placeholder="Enter a supported website">
+            </form>
+            <button class="go-button" id="go" type="submit" form="address-form">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Go</span>
+            </button>
+          </div>
+          <div class="toolbar-foot"><span id="status" role="status" aria-live="polite">Ready when you are</span><span class="secure-label"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.5 13 3.4v4.2c0 3.2-2.1 5.5-5 6.9-2.9-1.4-5-3.7-5-6.9V3.4l5-1.9Z" stroke="currentColor" stroke-width="1.3"/><path d="m5.7 7.7 1.5 1.5 3.2-3.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg> Restricted destinations</span></div>
+        </div>
+
+        <section class="home" id="home">
+          <div class="hero">
+            <div class="eyebrow">Your browser, kept simple</div>
+            <h1>A little more room<br>to explore.</h1>
+            <p>Open a supported public website using the address bar, or choose a shortcut below. Availability and compatibility depend on each website.</p>
+          </div>
+          <div class="section-label">Quick links</div>
+          <div class="sites">
+            <button class="site-card" data-url="https://www.youtube.com/" type="button"><span class="site-icon youtube" aria-hidden="true">▶</span><span class="site-copy"><span class="site-name">YouTube</span><span class="site-description">Videos & channels</span></span></button>
+            <button class="site-card" data-url="https://www.google.com/search?q=" type="button"><span class="site-icon google" aria-hidden="true">G</span><span class="site-copy"><span class="site-name">Google Search</span><span class="site-description">Search the web</span></span></button>
+            <button class="site-card" data-url="https://www.reddit.com/" type="button"><span class="site-icon reddit" aria-hidden="true">r/</span><span class="site-copy"><span class="site-name">Reddit</span><span class="site-description">Communities & stories</span></span></button>
+            <button class="site-card" data-url="https://www.instagram.com/" type="button"><span class="site-icon instagram" aria-hidden="true">◎</span><span class="site-copy"><span class="site-name">Instagram</span><span class="site-description">Photos & reels</span></span></button>
+            <button class="site-card" data-url="https://www.tiktok.com/" type="button"><span class="site-icon tiktok" aria-hidden="true">♪</span><span class="site-copy"><span class="site-name">TikTok</span><span class="site-description">Discover videos</span></span></button>
+            <button class="site-card" data-url="https://x.com/" type="button"><span class="site-icon x-twitter" aria-hidden="true">𝕏</span><span class="site-copy"><span class="site-name">X</span><span class="site-description">What’s happening</span></span></button>
+          </div>
+          <div class="notice"><strong>Compatibility note:</strong> This is a limited proxy for public pages, not an unrestricted or anonymous browser. Sign-in, video playback, some page features, and anti-bot checks may not work.</div>
+        </section>
+
+        <section class="viewer" id="viewer" aria-label="Website view">
+          <div class="loading hidden" id="loading" aria-hidden="true"></div>
+          <iframe id="page" title="Proxied website" referrerpolicy="no-referrer" sandbox="allow-forms allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>
+        </section>
+
+        <footer class="footer"><span>Use public websites responsibly. Site policies still apply.</span><a href="https://github.com/" rel="noreferrer">About this project</a></footer>
+      </section>
+    </main>
+    <script>
+      (() => {
+        const addressForm = document.querySelector("#address-form");
+        const addressInput = document.querySelector("#address");
+        const home = document.querySelector("#home");
+        const viewer = document.querySelector("#viewer");
+        const page = document.querySelector("#page");
+        const loading = document.querySelector("#loading");
+        const status = document.querySelector("#status");
+        const backButton = document.querySelector("#back");
+        const forwardButton = document.querySelector("#forward");
+        const history = [];
+        let historyIndex = -1;
+        let currentAddress = "";
+
+        function updateControls() {
+          backButton.disabled = historyIndex <= 0;
+          forwardButton.disabled = historyIndex >= history.length - 1;
+        }
+
+        function showHome() {
+          page.removeAttribute("src");
+          viewer.classList.remove("active");
+          home.hidden = false;
+          loading.classList.add("hidden");
+          currentAddress = "";
+          status.textContent = "Ready when you are";
+          updateControls();
+        }
+
+        function navigate(rawAddress, addHistory = true) {
+          const trimmed = rawAddress.trim();
+          if (!trimmed) return;
+          let destination;
+          try {
+            destination = new URL(/^[a-z][a-z\d+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`);
+          } catch {
+            status.textContent = "That address doesn’t look right.";
+            return;
+          }
+          if (destination.protocol !== "https:") {
+            status.textContent = "For safety, only HTTPS addresses are supported.";
+            return;
+          }
+
+          currentAddress = destination.href;
+          addressInput.value = currentAddress;
+          home.hidden = true;
+          viewer.classList.add("active");
+          loading.classList.remove("hidden");
+          status.textContent = "Connecting to supported website…";
+          page.src = `/proxy?url=${encodeURIComponent(destination.href)}`;
+          if (addHistory) {
+            history.splice(historyIndex + 1);
+            history.push(destination.href);
+            historyIndex = history.length - 1;
+          }
+          updateControls();
+        }
+
+        addressForm.addEventListener("submit", (event) => {
+          event.preventDefault();
+          navigate(addressInput.value);
+        });
+        document.querySelectorAll("[data-url]").forEach((shortcut) => {
+          shortcut.addEventListener("click", () => navigate(shortcut.dataset.url));
+        });
+        backButton.addEventListener("click", () => {
+          if (historyIndex > 0) navigate(history[--historyIndex], false);
+        });
+        forwardButton.addEventListener("click", () => {
+          if (historyIndex < history.length - 1) navigate(history[++historyIndex], false);
+        });
+        document.querySelector("#refresh").addEventListener("click", () => {
+          if (!currentAddress) return;
+          loading.classList.remove("hidden");
+          status.textContent = "Refreshing…";
+          page.src = `/proxy?url=${encodeURIComponent(currentAddress)}&refresh=${Date.now()}`;
+        });
+        page.addEventListener("load", () => {
+          loading.classList.add("hidden");
+          status.textContent = "Page loaded";
+        });
+        window.addEventListener("message", (event) => {
+          if (event.source === page.contentWindow && event.data?.type === "proxy-error") {
+            status.textContent = event.data.message || "This page could not be opened.";
+          }
+        });
+        window.addEventListener("keydown", (event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "l") {
+            event.preventDefault();
+            addressInput.focus();
+            addressInput.select();
+          }
+          if (event.key === "Escape" && viewer.classList.contains("active")) showHome();
+        });
+      })();
+    </script>
+  </body>
+</html>
