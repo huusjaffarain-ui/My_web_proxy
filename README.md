@@ -18,7 +18,7 @@ npm test
 npm start
 ```
 
-Open `http://localhost:10000`. To choose another port, set `PORT` before starting. `npm run dev` starts the app with Node's watch mode.
+Open `http://localhost:3000`. To choose another port, set `PORT` before starting. `npm run dev` starts the app with Node's watch mode.
 
 ## Deploy on Render
 
@@ -27,7 +27,7 @@ Open `http://localhost:10000`. To choose another port, set `PORT` before startin
 3. Set the start command to `npm start`.
 4. Set the health-check path to `/health`.
 
-The app listens on `0.0.0.0` and uses Render's `PORT` environment variable (falling back to port `10000`). No extra environment variables or Cloudflare credentials are needed.
+The app listens on `0.0.0.0` and uses Render's `PORT` environment variable (falling back to port `3000`). No extra environment variables or Cloudflare credentials are needed.
 
 ## Cloudflare backup files
 

@@ -8,6 +8,7 @@ import { render } from "dom-serializer";
 import { parseDocument } from "htmlparser2";
 
 const PUBLIC_DIR = fileURLToPath(new URL("./public/", import.meta.url));
+const PORT = process.env.PORT || 3000;
 const MAX_POST_BYTES = 1024 * 1024;
 const MAX_HTML_BYTES = 10 * 1024 * 1024;
 const RATE_LIMIT = 60;
@@ -350,9 +351,8 @@ const isMainModule = process.argv[1]
   && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
 
 if (isMainModule) {
-  const port = process.env.PORT || 10000;
   const app = createApp();
-  app.listen(port, "0.0.0.0", () => {
-    process.stdout.write(`My Web Proxy listening on 0.0.0.0:${port}\n`);
+  app.listen(PORT, "0.0.0.0", () => {
+    process.stdout.write(`My Web Proxy listening on 0.0.0.0:${PORT}\n`);
   });
 }

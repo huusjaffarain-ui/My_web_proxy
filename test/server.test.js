@@ -25,7 +25,14 @@ test("allows HTTPS URLs only for explicitly configured hostnames", () => {
     "https://youtube.com@127.0.0.1/",
     "https://localhost/",
     "https://192.168.1.1/",
+    "https://127.0.0.1/",
+    "https://[::1]/",
+    "https://[::ffff:127.0.0.1]/",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://metadata.google.internal/",
     "http://www.reddit.com/",
+    "ftp://www.google.com/",
+    "file:///etc/passwd",
     "https://user:pass@www.google.com/",
     "https://www.google.com:8443/"
   ]) {
