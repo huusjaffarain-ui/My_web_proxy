@@ -54,6 +54,8 @@ test("serves the homepage and health endpoint", async (t) => {
   for (const site of ["YouTube", "Google Search", "Reddit", "Instagram", "TikTok", "X"]) {
     assert.ok(html.includes(site), `${site} shortcut should be present`);
   }
+  assert.match(html, /id="home-button"[^>]+aria-label="Home"/);
+  assert.match(html, /sandbox="allow-scripts allow-forms allow-popups/);
   assert.match(html, /may show a blank page or block proxy access/);
   assert.match(html, /site may need unsupported JavaScript or block proxy access/);
 });
@@ -112,7 +114,7 @@ test("proxies allowed HTML while rewriting links and dropping credentials and co
   const server = await startServer(async (url, options) => {
     upstreamRequest = { url: String(url), options };
     return new Response(
-      '<!doctype html><html><body><a href="/watch">Watch</a><img src="https://pbs.twimg.com/photo.jpg"></body></html>',
+      '<!doctype html><html><head><base href="/assets/"><link rel="stylesheet" href="site.css"><script src="app.js"></script></head><body><a href="/watch">Watch</a><a href="relative">Relative</a><img src="https://pbs.twimg.com/photo.jpg" srcset="small.jpg 1x, /large.jpg 2x"><form action="submit"><source src="clip.mp4"></form></body></html>',
       {
         headers: {
           "content-type": "text/html; charset=utf-8",
@@ -154,6 +156,13 @@ test("proxies allowed HTML while rewriting links and dropping credentials and co
     assert.equal(response.headers.has(name), false, `${name} should be stripped`);
   }
   assert.match(html, /href="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fwatch"/);
+  assert.match(html, /href="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Frelative"/);
+  assert.match(html, /href="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fsite\.css"/);
+  assert.match(html, /src="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fapp\.js"/);
+  assert.match(html, /srcset="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fsmall\.jpg 1x, \/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Flarge\.jpg 2x"/);
+  assert.match(html, /action="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fsubmit"/);
+  assert.match(html, /src="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fclip\.mp4"/);
+  assert.doesNotMatch(html, /<base\b/i);
   assert.match(html, /src="\/proxy\?url=https%3A%2F%2Fpbs\.twimg\.com%2Fphoto\.jpg"/);
 });
 

@@ -118,6 +118,41 @@ function rewriteResource(value, base) {
   return proxyUrl(destination);
 }
 
+function rewriteSrcset(value, base) {
+  const candidates = [];
+  let position = 0;
+
+  while (position < value.length) {
+    while (position < value.length && /[\s,]/.test(value[position])) position += 1;
+    if (position >= value.length) break;
+
+    const urlStart = position;
+    while (position < value.length && !/\s/.test(value[position])) position += 1;
+    let url = value.slice(urlStart, position);
+    const hasTrailingComma = url.endsWith(",");
+    if (hasTrailingComma) {
+      url = url.replace(/,+$/, "");
+      if (url) candidates.push(rewriteResource(url, base));
+      continue;
+    }
+
+    const descriptorsStart = position;
+    let inParentheses = false;
+    while (position < value.length) {
+      if (value[position] === "(") inParentheses = true;
+      if (value[position] === ")") inParentheses = false;
+      if (value[position] === "," && !inParentheses) break;
+      position += 1;
+    }
+
+    const descriptors = value.slice(descriptorsStart, position).trim();
+    candidates.push(`${rewriteResource(url, base)}${descriptors ? ` ${descriptors}` : ""}`);
+    if (value[position] === ",") position += 1;
+  }
+
+  return candidates.join(", ");
+}
+
 function rewriteHtml(html, base) {
   const document = parseDocument(html, { decodeEntities: false });
   const visit = (node) => {
@@ -126,9 +161,16 @@ function rewriteHtml(html, base) {
         const value = node.attribs[attribute];
         if (value) node.attribs[attribute] = rewriteResource(value, base);
       }
+      if (node.attribs.srcset) {
+        node.attribs.srcset = rewriteSrcset(node.attribs.srcset, base);
+      }
     }
-    for (const child of node.children || []) visit(child);
+    if (node.children) {
+      node.children = node.children.filter((child) => child.name !== "base");
+      for (const child of node.children) visit(child);
+    }
   };
+  document.children = document.children.filter((child) => child.name !== "base");
   for (const node of document.children) {
     visit(node);
   }
@@ -268,6 +310,7 @@ function makeProxyHandler(fetchImpl) {
       return errorPage(res, "The supported website could not be reached. Please try again later.", 502);
     }
 
+    console.info(`[proxy] ${destination.host} returned HTTP ${upstream.status}`);
     setUpstreamHeaders(upstream, res);
     if (REDIRECT_STATUSES.has(upstream.status)) {
       const location = upstream.headers.get("location");
@@ -299,19 +342,28 @@ function makeProxyHandler(fetchImpl) {
 
     const contentType = upstream.headers.get("content-type") || "";
     if (contentType.toLowerCase().includes("text/html")) {
+      let html;
       try {
-        const html = await readHtmlLimited(upstream.body);
-        const rewrittenHtml = rewriteHtml(html, destination);
-        res.setHeader("content-type", "text/html; charset=utf-8");
-        res.removeHeader("content-encoding");
-        res.removeHeader("content-length");
-        res.end(rewrittenHtml);
+        html = await readHtmlLimited(upstream.body);
       } catch (error) {
         if (error.message.includes("larger than the 10 MB limit")) {
           return errorPage(res, error.message, 502);
         }
+        console.error(`[proxy] Failed to read HTML from ${destination.host}:`, error);
         return errorPage(res, "The supported website returned a page that could not be processed.", 502);
       }
+
+      let rewrittenHtml;
+      try {
+        rewrittenHtml = rewriteHtml(html, destination);
+      } catch (error) {
+        console.error(`[proxy] Failed to rewrite HTML from ${destination.host}:`, error);
+        return errorPage(res, "The supported website returned a page that could not be processed.", 502);
+      }
+      res.setHeader("content-type", "text/html; charset=utf-8");
+      res.removeHeader("content-encoding");
+      res.removeHeader("content-length");
+      res.end(rewrittenHtml);
       return;
     }
 

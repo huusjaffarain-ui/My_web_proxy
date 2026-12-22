@@ -113,7 +113,7 @@
 
       .viewer { display: none; position: relative; min-height: 550px; height: min(74vh, 850px); background: #fff; }
       .viewer.active { display: block; }
-      #page { width: 100%; height: 100%; min-height: 550px; border: 0; background: #fff; }
+      #page { display: block; width: 100%; height: 100%; min-height: 550px; border: 0; background: #fff; }
       .loading { position: absolute; z-index: 2; top: 0; left: 0; width: 100%; height: 3px; overflow: hidden; background: rgba(103,119,243,.14); }
       .loading::after { position: absolute; width: 35%; height: 100%; background: linear-gradient(90deg, #6976f0, #a16bee); content: ""; animation: load 1.1s ease-in-out infinite; }
       .loading.hidden { display: none; }
@@ -186,6 +186,9 @@
               <button class="icon-button" id="refresh" type="button" aria-label="Refresh" title="Refresh">
                 <svg viewBox="0 0 24 24" fill="none"><path d="M20 7v5h-5M4.7 9a7.5 7.5 0 0 1 12.7-2L20 12M4 17v-5h5m10.3 3a7.5 7.5 0 0 1-12.7 2L4 12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
+              <button class="icon-button" id="home-button" type="button" aria-label="Home" title="Home">
+                <svg viewBox="0 0 24 24" fill="none"><path d="m3.5 10 8.5-7 8.5 7M5.5 8.5V20h13V8.5M9.5 20v-6h5v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
             </div>
             <form id="address-form" class="address-wrap" role="search">
               <svg class="lock-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 1 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
@@ -219,7 +222,7 @@
 
         <section class="viewer" id="viewer" aria-label="Website view">
           <div class="loading hidden" id="loading" aria-hidden="true"></div>
-          <iframe id="page" title="Proxied website" referrerpolicy="no-referrer" sandbox="allow-forms allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>
+          <iframe id="page" title="Proxied website" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe>
         </section>
 
         <footer class="footer"><span>Use public websites responsibly. Site policies still apply.</span><a href="https://github.com/" rel="noreferrer">About this project</a></footer>
@@ -236,6 +239,7 @@
         const status = document.querySelector("#status");
         const backButton = document.querySelector("#back");
         const forwardButton = document.querySelector("#forward");
+        const homeButton = document.querySelector("#home-button");
         const history = [];
         let historyIndex = -1;
         let currentAddress = "";
@@ -250,7 +254,10 @@
           viewer.classList.remove("active");
           home.hidden = false;
           loading.classList.add("hidden");
+          addressInput.value = "";
           currentAddress = "";
+          history.length = 0;
+          historyIndex = -1;
           status.textContent = "Ready when you are";
           updateControls();
         }
@@ -304,6 +311,7 @@
           status.textContent = "Refreshing…";
           page.src = `/proxy?url=${encodeURIComponent(currentAddress)}&refresh=${Date.now()}`;
         });
+        homeButton.addEventListener("click", showHome);
         page.addEventListener("load", () => {
           loading.classList.add("hidden");
           status.textContent = "Page loaded. If blank, the site may need unsupported JavaScript or block proxy access.";
