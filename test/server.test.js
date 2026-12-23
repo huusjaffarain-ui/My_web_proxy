@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { ProxyAgent } from "undici";
 import { createApp, validateDestination } from "../server.js";
 
-async function startServer(fetchImpl = globalThis.fetch) {
-  const server = createApp({ fetchImpl }).listen(0, "127.0.0.1");
+async function startServer(fetchImpl = globalThis.fetch, appOptions = {}) {
+  const server = createApp({ ...appOptions, fetchImpl }).listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   return {
@@ -15,9 +16,12 @@ async function startServer(fetchImpl = globalThis.fetch) {
   };
 }
 
-test("allows HTTPS URLs only for explicitly configured hostnames", () => {
+test("allows HTTPS URLs for configured hosts and platform subdomains", () => {
   const allowed = validateDestination("https://www.youtube.com/watch?v=abc");
   assert.equal(allowed.destination.hostname, "www.youtube.com");
+  assert.equal(validateDestination("https://static.cdninstagram.com/style.css").destination.hostname, "static.cdninstagram.com");
+  assert.equal(validateDestination("https://p16-sign-va.tiktokcdn.com/image.jpg").destination.hostname, "p16-sign-va.tiktokcdn.com");
+  assert.equal(validateDestination("https://api.x.com/").destination.hostname, "api.x.com");
 
   for (const address of [
     "https://example.com/",
@@ -34,10 +38,23 @@ test("allows HTTPS URLs only for explicitly configured hostnames", () => {
     "ftp://www.google.com/",
     "file:///etc/passwd",
     "https://user:pass@www.google.com/",
-    "https://www.google.com:8443/"
+    "https://www.google.com:8443/",
+    "https://cdninstagram.com.example.com/",
+    "https://tiktokcdn.com.example.com/"
   ]) {
     assert.ok(validateDestination(address).error, `${address} should be rejected`);
   }
+});
+
+test("rejects unsupported outbound proxy schemes", () => {
+  assert.throws(
+    () => createApp({ outboundProxyUrl: "socks5://proxy.example:1080" }),
+    /OUTBOUND_PROXY_URL must use HTTP or HTTPS/
+  );
+  assert.throws(
+    () => createApp({ outboundProxyUrl: "http://user:pass@proxy.example:8080" }),
+    /OUTBOUND_PROXY_URL must use HTTPS when it contains credentials/
+  );
 });
 
 test("serves the homepage and health endpoint", async (t) => {
@@ -109,12 +126,30 @@ test("returns a gateway error when a supported website is unavailable", async (t
   assert.match(await response.text(), /could not be reached/);
 });
 
+test("routes upstream requests through the configured outbound proxy", async (t) => {
+  let dispatcher;
+  const server = await startServer(async (_url, options) => {
+    dispatcher = options.dispatcher;
+    return new Response("proxied");
+  }, { outboundProxyUrl: "http://unused-proxy.example:8080" });
+  t.after(async () => {
+    await server.close();
+    await dispatcher.close();
+  });
+
+  const response = await fetch(
+    `${server.origin}/proxy?url=${encodeURIComponent("https://www.google.com/")}`
+  );
+  assert.equal(response.status, 200);
+  assert.ok(dispatcher instanceof ProxyAgent);
+});
+
 test("proxies allowed HTML while rewriting links and dropping credentials and cookies", async (t) => {
   let upstreamRequest;
   const server = await startServer(async (url, options) => {
     upstreamRequest = { url: String(url), options };
     return new Response(
-      '<!doctype html><html><head><base href="/assets/"><link rel="stylesheet" href="site.css"><script src="app.js"></script></head><body><a href="/watch">Watch</a><a href="relative">Relative</a><img src="https://pbs.twimg.com/photo.jpg" srcset="small.jpg 1x, /large.jpg 2x"><form action="submit"><source src="clip.mp4"></form></body></html>',
+      '<!doctype html><html><head><base href="/assets/"><link rel="stylesheet" href="site.css"><script src="app.js"></script><style>.hero{background:url("../images/hero.jpg")}</style></head><body><a href="/watch">Watch</a><a href="relative">Relative</a><img src="https://pbs.twimg.com/photo.jpg" srcset="small.jpg 1x, /large.jpg 2x" style="background-image:url(\'/images/inline.jpg\')"><form action="submit"><source src="clip.mp4"></form></body></html>',
       {
         headers: {
           "content-type": "text/html; charset=utf-8",
@@ -164,6 +199,32 @@ test("proxies allowed HTML while rewriting links and dropping credentials and co
   assert.match(html, /src="\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fclip\.mp4"/);
   assert.doesNotMatch(html, /<base\b/i);
   assert.match(html, /src="\/proxy\?url=https%3A%2F%2Fpbs\.twimg\.com%2Fphoto\.jpg"/);
+  assert.match(html, /background:url\("\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fimages%2Fhero\.jpg"\)/);
+  assert.match(html, /background-image:url\(&quot;\/proxy\?url=https%3A%2F%2Fwww\.youtube\.com%2Fimages%2Finline\.jpg&quot;\)/);
+});
+
+test("rewrites relative and CDN URLs in proxied stylesheets", async (t) => {
+  let requestedUrl;
+  const server = await startServer(async (url) => {
+    requestedUrl = String(url);
+    return new Response(
+      'body{background:url("../images/bg.jpg")}@font-face{src:url(https://scontent.cdninstagram.com/font.woff2)}',
+      { headers: { "content-type": "text/css", "content-length": "999", "content-encoding": "gzip" } }
+    );
+  });
+  t.after(() => server.close());
+
+  const response = await fetch(
+    `${server.origin}/proxy?url=${encodeURIComponent("https://static.cdninstagram.com/css/site.css")}`
+  );
+  const css = await response.text();
+  assert.equal(response.status, 200);
+  assert.equal(requestedUrl, "https://static.cdninstagram.com/css/site.css");
+  assert.equal(response.headers.get("content-type"), "text/css; charset=utf-8");
+  assert.equal(response.headers.has("content-length"), false);
+  assert.equal(response.headers.has("content-encoding"), false);
+  assert.match(css, /url\("\/proxy\?url=https%3A%2F%2Fstatic\.cdninstagram\.com%2Fimages%2Fbg\.jpg"\)/);
+  assert.match(css, /url\("\/proxy\?url=https%3A%2F%2Fscontent\.cdninstagram\.com%2Ffont\.woff2"\)/);
 });
 
 test("rejects redirects outside the allowlist", async (t) => {

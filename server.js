@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import express from "express";
+import { ProxyAgent } from "undici";
 import { render } from "dom-serializer";
 import { parseDocument } from "htmlparser2";
 
@@ -71,6 +72,23 @@ const ALLOWED_HOSTS = new Set([
   "pbs.twimg.com",
   "abs.twimg.com"
 ]);
+const ALLOWED_HOST_SUFFIXES = [
+  "instagram.com",
+  "cdninstagram.com",
+  "tiktok.com",
+  "tiktokcdn.com",
+  "tiktokcdn-us.com",
+  "tiktokcdn-eu.com",
+  "tiktokv.com",
+  "ttwstatic.com",
+  "byteoversea.com",
+  "ibytedtos.com",
+  "ibyteimg.com",
+  "muscdn.com",
+  "x.com",
+  "twitter.com",
+  "twimg.com"
+];
 
 export function validateDestination(value) {
   let destination;
@@ -90,7 +108,8 @@ export function validateDestination(value) {
     hostname === "localhost" ||
     hostname.endsWith(".localhost") ||
     hostname.endsWith(".local") ||
-    !ALLOWED_HOSTS.has(hostname)
+    (!ALLOWED_HOSTS.has(hostname)
+      && !ALLOWED_HOST_SUFFIXES.some((suffix) => hostname.endsWith(`.${suffix}`)))
   ) {
     return { error: "This address is not on the supported public-site allowlist." };
   }
@@ -153,6 +172,14 @@ function rewriteSrcset(value, base) {
   return candidates.join(", ");
 }
 
+function rewriteCss(css, base) {
+  return css.replace(/url\(\s*(?:(["'])(.*?)\1|([^)]*?))\s*\)/gi, (match, quote, quotedUrl, unquotedUrl) => {
+    const value = (quotedUrl ?? unquotedUrl ?? "").trim();
+    const rewritten = rewriteResource(value, base);
+    return rewritten === value ? match : `url("${rewritten}")`;
+  });
+}
+
 function rewriteHtml(html, base) {
   const document = parseDocument(html, { decodeEntities: false });
   const visit = (node) => {
@@ -163,6 +190,14 @@ function rewriteHtml(html, base) {
       }
       if (node.attribs.srcset) {
         node.attribs.srcset = rewriteSrcset(node.attribs.srcset, base);
+      }
+      if (node.attribs.style) {
+        node.attribs.style = rewriteCss(node.attribs.style, base);
+      }
+    }
+    if (node.name === "style") {
+      for (const child of node.children || []) {
+        if (typeof child.data === "string") child.data = rewriteCss(child.data, base);
       }
     }
     if (node.children) {
@@ -177,7 +212,7 @@ function rewriteHtml(html, base) {
   return render(document, { decodeEntities: false });
 }
 
-async function readHtmlLimited(body) {
+async function readTextLimited(body) {
   const reader = body.getReader();
   const chunks = [];
   let size = 0;
@@ -188,7 +223,7 @@ async function readHtmlLimited(body) {
       size += value.byteLength;
       if (size > MAX_HTML_BYTES) {
         await reader.cancel();
-        throw new Error("The supported website returned an HTML page larger than the 10 MB limit.");
+        throw new Error("The supported website returned content larger than the 10 MB limit.");
       }
       chunks.push(value);
     }
@@ -216,6 +251,25 @@ function setUpstreamHeaders(response, res) {
     if (!blocked.has(name.toLowerCase())) res.setHeader(name, value);
   }
   res.setHeader("cache-control", "no-store");
+}
+
+function createOutboundProxyDispatcher(proxyUrl) {
+  if (!proxyUrl) return undefined;
+
+  let destination;
+  try {
+    destination = new URL(proxyUrl);
+  } catch {
+    throw new Error("OUTBOUND_PROXY_URL must be a valid HTTP(S) proxy URL.");
+  }
+  if (!["http:", "https:"].includes(destination.protocol) || !destination.hostname) {
+    throw new Error("OUTBOUND_PROXY_URL must use HTTP or HTTPS and include a hostname.");
+  }
+  if (destination.protocol !== "https:" && (destination.username || destination.password)) {
+    throw new Error("OUTBOUND_PROXY_URL must use HTTPS when it contains credentials.");
+  }
+
+  return new ProxyAgent(destination.href);
 }
 
 function errorPage(res, message, status) {
@@ -256,7 +310,7 @@ function createRateLimiter() {
   };
 }
 
-function makeProxyHandler(fetchImpl) {
+function makeProxyHandler(fetchImpl, dispatcher) {
   const isRateLimited = createRateLimiter();
   return async (req, res) => {
     if (req.path !== "/") {
@@ -304,7 +358,8 @@ function makeProxyHandler(fetchImpl) {
         headers,
         body,
         redirect: "manual",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        ...(dispatcher ? { dispatcher } : {})
       });
     } catch {
       return errorPage(res, "The supported website could not be reached. Please try again later.", 502);
@@ -344,7 +399,7 @@ function makeProxyHandler(fetchImpl) {
     if (contentType.toLowerCase().includes("text/html")) {
       let html;
       try {
-        html = await readHtmlLimited(upstream.body);
+        html = await readTextLimited(upstream.body);
       } catch (error) {
         if (error.message.includes("larger than the 10 MB limit")) {
           return errorPage(res, error.message, 502);
@@ -367,6 +422,24 @@ function makeProxyHandler(fetchImpl) {
       return;
     }
 
+    if (contentType.toLowerCase().includes("text/css")) {
+      let css;
+      try {
+        css = await readTextLimited(upstream.body);
+      } catch (error) {
+        if (error.message.includes("larger than the 10 MB limit")) {
+          return errorPage(res, error.message, 502);
+        }
+        console.error(`[proxy] Failed to read CSS from ${destination.host}:`, error);
+        return errorPage(res, "The supported website returned a stylesheet that could not be processed.", 502);
+      }
+      res.setHeader("content-type", "text/css; charset=utf-8");
+      res.removeHeader("content-encoding");
+      res.removeHeader("content-length");
+      res.end(rewriteCss(css, destination));
+      return;
+    }
+
     try {
       await pipeline(Readable.fromWeb(upstream.body), res);
     } catch {
@@ -375,7 +448,11 @@ function makeProxyHandler(fetchImpl) {
   };
 }
 
-export function createApp({ fetchImpl = globalThis.fetch } = {}) {
+export function createApp({
+  fetchImpl = globalThis.fetch,
+  outboundProxyUrl = process.env.OUTBOUND_PROXY_URL
+} = {}) {
+  const dispatcher = createOutboundProxyDispatcher(outboundProxyUrl);
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -386,7 +463,7 @@ export function createApp({ fetchImpl = globalThis.fetch } = {}) {
   app.get("/health", (_req, res) => {
     res.status(200).json({ status: "ok" });
   });
-  app.use("/proxy", makeProxyHandler(fetchImpl));
+  app.use("/proxy", makeProxyHandler(fetchImpl, dispatcher));
   app.use(express.static(PUBLIC_DIR, {
     dotfiles: "deny",
     fallthrough: true,
