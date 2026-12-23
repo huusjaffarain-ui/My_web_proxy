@@ -1,5 +1,5 @@
 {
-  "name": "my-web-proxy",
+  "name": "pixel-play-arcade",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -10,12 +10,9 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check test/server.test.js"
+    "check": "node --check server.js && node --check public/app.js && node --check public/game-logic.js && node --check public/progress.js && node --check test/server.test.js"
   },
   "dependencies": {
-    "dom-serializer": "^2.0.0",
-    "express": "^5.1.0",
-    "htmlparser2": "^10.1.0",
-    "undici": "^6.21.3"
+    "express": "^5.1.0"
   }
 }
